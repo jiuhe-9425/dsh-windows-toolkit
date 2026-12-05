@@ -1,0 +1,42 @@
+# 换行符策略：仓库内一律 LF，检出时也保持 LF
+#
+# 为什么要有这个文件
+# ------------------
+#   本仓库有 45 个 .ps1 交付脚本，每一个都要求「UTF-8 with BOM，且只有一个 BOM」。
+#   而 PowerShell 5.1 读一个「BOM + CRLF」的 .ps1 时行为和「BOM + LF」并不完全一样，
+#   在某些边界条件下会把脚本切出额外的空行或改变续行语义。
+#
+#   更现实的风险是：任何 Windows 上用 git 的人，如果 core.autocrlf=true（Windows 的常见默认），
+#   clone 之后所有 .ps1 会从 LF 变成 CRLF —— 文件在 GitHub 网页上看着没问题，
+#   一 clone 就变形，而本仓库的交付体检（validate-delivery.mjs）会因为换行不符而报警。
+#
+#   所以在这里把规则写死：谁 clone、谁用什么客户端，出来的东西都一样。
+#
+#   注意：.gitattributes 只对「经过 git 的传输」生效（clone / pull / push / GitHub Desktop）。
+#   GitHub 网页拖拽上传是原始字节上传，本来就不会转换，无需担心。
+
+# 通用：自动识别文本，一律以 LF 检出
+* text=auto eol=lf
+
+# 明确点名这几类（顺序无所谓，写出来是为了让读的人一眼看到意图）
+*.ps1   text eol=lf
+*.mjs   text eol=lf
+*.js    text eol=lf
+*.md    text eol=lf
+*.yml   text eol=lf
+*.yaml  text eol=lf
+*.json  text eol=lf
+*.txt   text eol=lf
+
+# 二进制：禁止任何换行/文本处理
+*.png   binary
+*.jpg   binary
+*.jpeg  binary
+*.gif   binary
+*.ico   binary
+*.pdf   binary
+*.zip   binary
+*.gz    binary
+*.exe   binary
+*.db    binary
+*.sqlite binary
