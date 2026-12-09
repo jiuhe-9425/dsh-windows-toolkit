@@ -21,6 +21,17 @@ import path from 'node:path';
 const root = process.argv[2] || '.';
 const BOM = Buffer.from([0xef, 0xbb, 0xbf]);
 
+// 行尾策略：跟着仓库的 .gitattributes 走（*.ps1 text eol=lf）。
+// 没有 .gitattributes / 没写 eol=lf 就不强制，避免拿去检查别的仓库时误报。
+const requiresLf = (() => {
+  try {
+    const ga = fs.readFileSync(path.join(root, '.gitattributes'), 'utf8');
+    return /eol\s*=\s*lf/i.test(ga);
+  } catch {
+    return false;
+  }
+})();
+
 // ---------------------------------------------------------------------------
 function walk(dir, out = []) {
   let ents = [];
@@ -244,6 +255,116 @@ function checkConcatTruncation(body) {
   return problems;
 }
 
+// ---------------------------------------------------------------------------
+// 10) 【Defender ASR 规则表】—— 整表替换语义
+//
+//     实机事故 2026-12-09 16:37:34：用单元素数组写 ASR，
+//     16 条规则被一次操作全部清空，只剩目标那一条。
+//     Add-MpPreference / Set-MpPreference 对 ASR 都是【整表替换】，不是"追加"：
+//       传 1 个 GUID  = 把其余规则全删掉
+//       传 N 个 GUID  = 表被替换成你给的 N 条
+//
+//     正确写法：一次调用传满 GUID 数组 + 动作数组（顺序一一对应），
+//     写完回读 Get-MpPreference 逐 GUID 比对动作值。
+// ---------------------------------------------------------------------------
+const ASR_GUID = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}';
+
+function checkDefenderAsrSafety(body) {
+  const problems = [];
+  const { comments, lines, strings } = scanPowerShell(body);
+
+  const shapes = [
+    {
+      re: new RegExp('\\b(Add|Set)-MpPreference\\b[^\\r\\n]*?-AttackSurfaceReductionRules_Ids\\s+(?:[\'"])?' + ASR_GUID + '(?:[\'"])?(?![\\w-])', 'g'),
+      why: 'ASR 规则表是【整表替换】语义：传单个 GUID 会把其余规则全部清空（2026-12-09 16:37 就是这么丢的）。',
+      fix: '一次调用传满 GUID 数组 + 动作数组，例如 Set-MpPreference -AttackSurfaceReductionRules_Ids ([string[]]$ids) -AttackSurfaceReductionRules_Actions ([int[]]$acts)；写完必须回读逐 GUID 比对动作值。',
+    },
+    {
+      re: new RegExp('\\bRemove-MpPreference\\b[^\\r\\n]*?-AttackSurfaceReductionRules_Ids', 'g'),
+      why: 'Remove-MpPreference 带 ASR 参数是危险形状，在本机实测会连整张表一起清掉。',
+      fix: '不要用单条 Remove-MpPreference 做撤销；要改动作就把整张表一次写全（GUID 数组 + 动作数组），写完逐 GUID 比对。',
+    },
+  ];
+
+  for (const sh of shapes) {
+    let m;
+    sh.re.lastIndex = 0;
+    while ((m = sh.re.exec(body)) !== null) {
+      const inComment = inRange(m.index, comments) || inRange(m.index, lines);
+      const inString = inRange(m.index, strings);
+      if (inComment) continue;              // 注释里提到没关系
+      const lineNo = body.slice(0, m.index).split('\n').length;
+      if (inString) {
+        problems.push(
+          `第 ${lineNo} 行的【字符串里】出现了危险命令 "$${m[0].trim().slice(0, 80)}" —— `
+          + sh.why
+          + (m[0].startsWith('Remove')
+            ? '这条如果被用户复制执行，ASR 规则表会被清空。'
+            : '这条如果被用户复制执行，ASR 规则表会被清空到只剩这一条。')
+          + sh.fix
+        );
+      } else {
+        problems.push(`第 ${lineNo} 行 ${sh.why}${sh.fix}`);
+      }
+    }
+  }
+  return problems;
+}
+
+// ---------------------------------------------------------------------------
+// 11) 【Defender 枚举字段】—— 返回的是数字，不是枚举名字符串
+//
+//     Get-MpPreference 的 EnableNetworkProtection / EnableControlledFolderAccess
+//     在本机返回 1 / 2（0=Disabled, 1=Enabled, 2=AuditMode），
+//     拿 [string] 去比 'Enabled' / 'AuditMode' 永远不匹配 ->
+//     把"已开"误报成 [!]（过度断言比漏报更坏）。
+// ---------------------------------------------------------------------------
+function checkDefenderEnumComparison(body) {
+  const problems = [];
+  const { comments, lines, strings } = scanPowerShell(body);
+  const assignRe = /\$([A-Za-z_]\w*)\s*=\s*(?:\[string\]\s*)?\$mp\d*\.\w+/g;
+  let am;
+  while ((am = assignRe.exec(body)) !== null) {
+    if (inRange(am.index, comments) || inRange(am.index, lines) || inRange(am.index, strings)) continue;
+    const v = am[1];
+    const nameRe = new RegExp('\\$' + v + '\\s*-eq\\s*[\'"](Enabled|AuditMode|Disabled|NotConfigured|BlockMode|Audit)[\'"]');
+    if (!nameRe.test(body)) continue;
+    const numRe = new RegExp('\\$' + v + '\\s*-eq\\s*[012]\\b');
+    if (numRe.test(body)) continue;   // 同时有数值比较 -> 兼容写法，放过
+    const lineNo = body.slice(0, am.index).split('\n').length;
+    problems.push(
+      `第 ${lineNo} 行 $${v} 是从 $mp 的枚举属性取来的，而它被拿来和枚举【名字】比较 `
+      + `($${v} -eq 'Enabled' / 'AuditMode')。本机返回的是数字（0=Disabled, 1=Enabled, 2=AuditMode），`
+      + `这样比永远不匹配，会把"已开"误报成 [!]。`
+      + `修法：写成 ($${v} -eq 1 -or $${v} -eq 'Enabled') 这样的兼容比较。`
+    );
+  }
+  return problems;
+}
+
+// ---------------------------------------------------------------------------
+// 12) 【行尾一致性】—— 跟着 .gitattributes 走（text eol=lf）
+//
+//     CRLF 不只是难看：.NET 正则的多行模式 (?m)$ 匹配的是 \n 之前的位置，
+//     CRLF 行尾的 \r 没被吃掉 -> 整行匹配不上 -> 静默走错分支。
+//     而且 Windows 上 git 的 core.autocrlf=true 会把 clone 下来的 LF 变成 CRLF，
+//     "脚本切出额外的空行或改变续行语义"。
+// ---------------------------------------------------------------------------
+function checkLineEndings(raw, file) {
+  const problems = [];
+  if (!requiresLf) return problems;
+  const crlf = (raw.toString('latin1').match(/\r\n/g) || []).length;
+  if (crlf > 0) {
+    problems.push(
+      `文件里有 ${crlf} 个 CRLF —— 本仓库 .gitattributes 规定 *.ps1/*.mjs/*.js/*.md 全部用 LF。`
+      + `换行符不一致会让 (?m)$ 这类正则匹配不到行尾（静默走错分支），`
+      + `Windows 上 git 的 core.autocrlf=true 也会把 clone 下来的 LF 变成 CRLF。`
+      + `修法：统一存成 LF。`
+    );
+  }
+  return problems;
+}
+
 function checkFile(file) {
   const problems = [];
   const raw = fs.readFileSync(file);
@@ -252,12 +373,17 @@ function checkFile(file) {
   let bomCount = 0;
   let off = 0;
   while (raw.slice(off, off + 3).equals(BOM)) { bomCount++; off += 3; }
+  const hasNonAscii = raw.some((b) => b > 127);
   const isPs = /\.ps1$/i.test(file);
   const isDoc = /\.(md)$/i.test(file);
 
   if (isPs) {
-    if (bomCount === 0) problems.push('缺少 BOM（PS 5.1 读中文会乱码）');
-    else if (bomCount > 1) problems.push(`多重 BOM x${bomCount} —— 真机必炸`);
+    // 只有【含非 ASCII 字节】的 .ps1 才必须有 BOM：
+    // PS 5.1 读无 BOM 文件时按 ANSI(936) 解码，ASCII 字节在 ANSI 和 UTF-8 下完全一致，
+    // 纯 ASCII 脚本无 BOM 是安全的（多一个 BOM 反而是无意义的改动）。
+    if (bomCount === 0) {
+      if (hasNonAscii) problems.push('缺少 BOM（PS 5.1 读中文会乱码）');
+    } else if (bomCount > 1) problems.push(`多重 BOM x${bomCount} —— 真机必炸`);
   } else {
     if (bomCount > 0) problems.push(`多余的 BOM x${bomCount}`);
   }
@@ -280,6 +406,11 @@ function checkFile(file) {
   }
 
   if (isPs) {
+    // 10) Defender ASR 整表替换 / 11) Defender 枚举比较 / 12) 行尾一致性
+    for (const pb of checkDefenderAsrSafety(body)) problems.push(pb);
+    for (const pb of checkDefenderEnumComparison(body)) problems.push(pb);
+    for (const pb of checkLineEndings(raw, file)) problems.push(pb);
+
     // 4) 块注释必须闭合（用扫描器判断，注释/字符串里出现的 "<#" 不算）
     const scan0 = scanPowerShell(body);
     for (const pos of scan0.unterminated) {
@@ -480,7 +611,7 @@ for (const f of files.sort()) {
 }
 console.log('');
 if (bad === 0) {
-  console.log('✅ 全部通过（BOM 唯一 / 无乱码 / 注释成对 / 无保留运算符误用 / PS 5.1 兼容 / 集合展开安全 / 文件读写显式编码）\n');
+  console.log('✅ 全部通过（BOM 唯一 / 无乱码 / 注释成对 / 无保留运算符误用 / PS 5.1 兼容 / 集合展开安全 / 文件读写显式编码 / ASR 整表安全 / Defender 枚举比较 / 行尾 LF）\n');
 } else {
   console.log(`❌ ${bad} 个文件有问题\n`);
 }

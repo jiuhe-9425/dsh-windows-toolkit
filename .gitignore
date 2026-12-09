@@ -35,3 +35,10 @@ Thumbs.db
 # 打包
 *.tar.gz
 *.7z
+
+# 上传过程记录（演练/上传日志，不该进仓库）
+github-upload-log.txt
+
+# 仓库根目录的重复副本（正式位置在 scripts/tools/，前导 / 表示只匹配根目录）
+/github-oneclick.ps1
+/upload-to-github.mjs

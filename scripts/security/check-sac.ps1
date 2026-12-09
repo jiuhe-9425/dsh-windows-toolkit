@@ -5,6 +5,11 @@
     它不修改任何东西，只回答一个问题：
         "SAC 再打开，dsh 还能不能跑？"
 
+    ⚠️ 本机决策 D22（2026-12-09，用户拍板）：**SAC 永久关闭，永不重开**。
+       实测开着 SAC 的那半小时里 dsh 被拦 12 次；SAC 的拦截不写保护历史记录，
+       症状是「dsh 静默失效、零报错」。SAC 与 dsh 二选一，本机选 dsh。
+       本脚本仍然有用 —— 用来【确认 SAC 还关着】，而不是用来评估要不要开。
+
     关键思路：
       SAC 拦截「没有可信数字签名 + 云信誉为负」的文件。
       微软的云信誉**会随时间变化** —— 上次装完就被拦的那些 .node，
@@ -288,7 +293,7 @@ if ($excl.Count -gt 0) {
 } else {
     Write-Info "当前没有路径排除项"
 }
-Write-Info '（Defender 的排除项**不一定**能让 SAC 放行，但社区里大量案例是有效的，值得一试）'
+Write-Info '（Defender 的排除项**不一定**能让 SAC 放行，社区案例有成功也有失败 —— 别拿它当保证）'
 Write-Info '排除范围要窄：只加 dsh 的 node_modules 目录，别加整个盘或整个用户目录。'
 
 # ===========================================================================
@@ -298,16 +303,24 @@ Write-Host ''
 if ($state -eq 1) {
     Write-Ok "SAC 已经是强制模式了 —— 这次体检只是确认 dsh 还能跑"
 } else {
+    Write-Host '  ⚠️ 本机结论（D22，永久否决）：**SAC 不开，保持 0**。' -ForegroundColor Red
+    Write-Host '     SAC 与 dsh 二选一，本机选 dsh —— 实测开着 SAC 的半小时里 dsh 被拦 12 次，' -ForegroundColor Yellow
+    Write-Host '     且 SAC 的拦截不写保护历史记录（症状＝dsh 静默失效、零报错）。' -ForegroundColor Yellow
+    Write-Host '     防银狐靠 Defender 行为层：实时保护 + 云保护高级 + 样本提交 + 网络保护 +' -ForegroundColor DarkGray
+    Write-Host '     受控文件夹访问 + ASR。' -ForegroundColor DarkGray
+    Write-Host ''
     Write-Host '  你的判断是对的：SAC 对付"下载器投递的木马"很有价值。' -ForegroundColor White
     Write-Host '  银狐（Silver Fox）这类木马靠未签名的 DLL/EXE 落地，' -ForegroundColor DarkGray
     Write-Host '  SAC 正好是拦"未签名 + 无云信誉"的那一层，关掉它是一次实打实的安全降级。' -ForegroundColor DarkGray
     Write-Host ''
+    Write-Host '  【以下只给别的机器参考，本机不要照做】' -ForegroundColor White
     Write-Host '  建议按这个顺序走（每一步都零风险、可回退）：' -ForegroundColor White
     Write-Host '  ------------------------------------------------' -ForegroundColor DarkGray
     Write-Host '   1) 先看上面第 2 步的日志 —— 那就是"开了会拦谁"的权威记录' -ForegroundColor DarkGray
     Write-Host '   2) 若日志里没有 dsh 的记录：直接把 SAC 开成强制模式（1），重启，跑体检' -ForegroundColor DarkGray
-    Write-Host '   3) 若日志里拦过 dsh：先给 dsh 的 node_modules 加一条 Defender 排除项（窄范围）' -ForegroundColor DarkGray
-    Write-Host '      同时对 dsh 目录做 Unblock-File 清掉 MOTW，再开 SAC' -ForegroundColor DarkGray
+    Write-Host '   3) 若日志里拦过 dsh：**别开**。Defender 排除项能不能救 SAC 没有保证' -ForegroundColor DarkGray
+    Write-Host '      （社区里有成功也有失败的案例，pitfalls D7）；Unblock-File 也只是去掉 MOTW，' -ForegroundColor DarkGray
+    Write-Host '      未签名还是未签名 —— 别拿 dsh 的可用性去赌' -ForegroundColor DarkGray
     Write-Host '   4) 还不行：再讨论要不要留 SAC 常开 + dsh 单独处理' -ForegroundColor DarkGray
     Write-Host ''
     Write-Host '  开 SAC 的命令（管理员 PowerShell）：' -ForegroundColor White

@@ -12,7 +12,7 @@ wired to a **local Ollama model**, with a **zero-dependency long-term memory MCP
 **background/auto-start**, and **Defender hardening**.
 
 The real value of this repo is not the scripts — it is
-**[docs/pitfalls.md](docs/pitfalls.md)**: 52 hard-won traps, each written as
+**[docs/pitfalls.md](docs/pitfalls.md)**: 53 hard-won traps, each written as
 **symptom → root cause → fix → how to prove the fix**, covering
 PowerShell 5.1 language semantics, Chinese-username encoding disasters,
 dsh's patch/preset merge semantics, Defender ASR behaviour, and Ollama/GPU quirks.
@@ -32,7 +32,7 @@ Intel Arc integrated GPU (no dGPU) · dsh 0.2.2-rc.5 · Ollama 0.40.x
 
 - 本仓库与 **DeepSeek / 联想 / Ollama 官方没有任何关系**，纯属个人实践整理。
 - 部分脚本会**修改系统安全设置、注册表、装卸软件**：
-  - `harden-defender.ps1` 需要**管理员权限**，会下发 ASR 规则（8 阻止 + 8 审核）
+  - `harden-defender.ps1` 需要**管理员权限**，会下发 ASR 规则（7 阻止 + 8 审核 + 1 禁用）
   - `fix-smart-app-control.ps1` 会改 SAC（智能应用控制）状态
   - `install-ollama-cn.ps1` 会装软件；`fix-ollama-dual-instance.ps1` 会改开机自启项
 - **先读再跑**。凡是要真正动手的脚本，默认都是**只读/只报告**模式，
@@ -54,18 +54,18 @@ Intel Arc integrated GPU (no dGPU) · dsh 0.2.2-rc.5 · Ollama 0.40.x
 ## 我做了什么 · What I built
 
 > **一句话**：一个非科班学生，为了让自己的笔记本变成一台「能长期用、不联网也能用、还不会被银狐偷走」的本地 AI 助手，
-> 逆向了一个新工具的内部机制、踩了 52 个坑、把每一个坑都写成了可复现的文档。
+> 逆向了一个新工具的内部机制、踩了 53 个坑、把每一个坑都写成了可复现的文档。
 
 ### 成果
 
 | | |
 |---|---|
-| **47 个 PowerShell 脚本 + 1 个自研 Node 服务 + 4 个 Node 工具** | 从零安装到后台常驻、开机自启、长期记忆、安全加固，全流程覆盖 |
-| **1400 行踩坑手册** | 52 个真实陷阱，每条写成「现象 → 真因 → 解法 → **怎么自证**」 |
-| **47/47 自动校验通过** | 真 PowerShell 解析器 + tree-sitter + 交付体检三道关，全绿 |
+| **48 个 PowerShell 脚本 + 1 个自研 Node 服务 + 5 个 Node 工具** | 从零安装到后台常驻、开机自启、长期记忆、安全加固，全流程覆盖 |
+| **1442 行踩坑手册** | 53 个真实陷阱，每条写成「现象 → 真因 → 解法 → **怎么自证**」 |
+| **48/48 自动校验通过** | 真 PowerShell 解析器 + tree-sitter + 交付体检三道关，全绿；门禁另有**反向测试**兜底 |
 | **零外部服务** | 长期记忆库用 Node 内置 `node:sqlite` 实现，不依赖任何第三方记忆 SaaS |
 | **本地模型 100% 跑在 GPU 上** | Intel Arc 核显，无独显；上下文压到 32768，模型可见工具从 **41 砍到 18** |
-| **Defender 行为层加固** | ASR 16 条规则（8 阻止 + 8 审核），每条**下发后回读验证** |
+| **Defender 行为层加固** | ASR 16 条规则（7 阻止 + 8 审核 + 1 禁用），每条**下发后回读验证** |
 
 ### 真正难的，不是写代码
 
@@ -86,7 +86,7 @@ Intel Arc integrated GPU (no dGPU) · dsh 0.2.2-rc.5 · Ollama 0.40.x
 1. **不猜，只对照** —— 改一个值，同时跑「改 / 删 / 换序」三组，用生效值说话
 2. **脚本自己体检** —— 写系统的脚本先备份、写前写后各自检一次，不过就 `exit 1`
 3. **每个坑都留证据** —— 整棵配置树的逐条 diff、事件日志的 GUID 分类、回读验证
-4. **写下来** —— 1400 行手册，所以**下一个人不用再踩一遍**
+4. **写下来** —— 1442 行手册，所以**下一个人不用再踩一遍**
 
 > 详细清单见 **[`docs/pitfalls.md`](docs/pitfalls.md)**。
 
@@ -103,7 +103,7 @@ Intel Arc integrated GPU (no dGPU) · dsh 0.2.2-rc.5 · Ollama 0.40.x
 - 在**防银狐**的前提下别把 dsh 自己拦死
 
 这五件事里有**几十个坑**，而且绝大多数是 **PowerShell 5.1 的语言语义** 和
-**Windows 默认行为**踩出来的。本仓库把这套东西打包成 **47 个脚本 + 一本踩坑手册**。
+**Windows 默认行为**踩出来的。本仓库把这套东西打包成 **48 个脚本 + 一本踩坑手册**。
 
 > ⚠️ **脚本会改你的系统配置**（Defender 规则、注册表 SAC 开关、用户目录下的 patch 文件）。
 > 每一个会写系统的脚本都**先备份、后自检**，并且默认只打印不改；
@@ -317,7 +317,8 @@ powershell -ExecutionPolicy Bypass -File .\scripts\diagnose\check-after-upgrade.
 | `print-tools.mjs` | 量一下**当前会话实际发了多少工具**给模型 |
 | `diag-session-err.mjs` | 从会话日志按关键词捞错误 |
 | `clear-store-pending.ps1` | 清掉联想应用商店里挂着的待更新安装包（默认**只读**，`-Delete` 才删） |
-| `validate-delivery.mjs` | 交付文件体检（BOM / 乱码 / PS 5.1 兼容 / 集合展开安全 / **参数模式截断**） |
+| `validate-delivery.mjs` | 交付文件体检（BOM / 乱码 / PS 5.1 兼容 / 集合展开安全 / **参数模式截断** / **ASR 整表重写** / **Defender 枚举比较** / **行尾 LF**） |
+| `validate-delivery.reverse-test.mjs` | 门禁的**反向测试**：造一批故意写坏的文件，断言门禁真的拦得住、且不冤枉好文件（门禁"跑绿"只能证明没误报，证明不了能抓） |
 | `upload-to-github.mjs` | **不用装 Git、不用拖拽**：用 GitHub API 把整个仓库传上去（`blobs → trees → commits → refs`），传完还能逐文件回读、比对字节是否一致 |
 | `github-oneclick.ps1` | **一键上传**：问用户名 -> 打开 token 页 -> **从剪贴板读 token**（不用手打 40 位）-> 建私有库 -> 上传 -> 回读校验 |
 
@@ -342,7 +343,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\diagnose\check-after-upgrade.
 
 | 文件 | 内容 |
 |---|---|
-| **[docs/pitfalls.md](docs/pitfalls.md)** | **踩坑手册**（52 条，现象→真因→解法→自证）—— 本仓库最有价值的部分 |
+| **[docs/pitfalls.md](docs/pitfalls.md)** | **踩坑手册**（53 条，现象→真因→解法→自证）—— 本仓库最有价值的部分 |
 | **[docs/reference-environment.md](docs/reference-environment.md)** | 参考环境（硬件/软件/路径/最终参数）+ 换机器检查清单 |
 | **[CONTRIBUTING.md](CONTRIBUTING.md)** | 提交一个坑 / 一个脚本要满足什么 |
 

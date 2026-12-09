@@ -84,6 +84,15 @@ for (const [label, val] of [['用户名', owner], ['仓库名', repo]]) {
     console.error('正确用法: node upload-to-github.mjs <仓库根目录> <GitHub用户名> <仓库名>');
     process.exit(2);
   }
+  // 名字里出现斜杠/协议 = 用户把整条仓库网址粘进来了（2026-12-09 真实踩过：
+  // 仓库名变成 "https://github.com/xxx/yyy"，建库被 422 跳过，上传 blob 时 404）
+  if (val.includes('/') || val.includes('://')) {
+    console.error('**' + label + ' 填的是网址，不是名字**: "' + val + '"');
+    console.error('  仓库地址长这样: https://github.com/<用户名>/<仓库名>');
+    console.error('  用户名只填 <用户名>，仓库名只填 <仓库名>（最后那一段，不带斜杠）。');
+    console.error('  收到的全部参数: ' + JSON.stringify(argv));
+    process.exit(2);
+  }
 }
 
 // Node 18 才有全局 fetch（要用来调 API）。早于 18 就直接说清楚，别让人对着网络错误猜。
@@ -109,6 +118,74 @@ const H = {
 // ---------------------------------------------------------------------------
 const SKIP_DIRS = new Set(['.git', 'node_modules', '.vscode', '.idea']);
 const files = [];
+const skipped = [];
+
+// ---------------------------------------------------------------------------
+// 1b. 读 .gitignore —— 仓库自己声明了「哪些文件不该提交」，就真的别传
+// ---------------------------------------------------------------------------
+// 以前这个脚本只跳过 4 个目录，**完全不看 .gitignore**。
+// 结果 scripts/security/ 下那些 *.bak-20261209-* 备份会被一起传到公开仓库。
+// .gitignore 写了不算数，等于没写 —— 这是个真 bug，不是洁癖。
+const IGNORE_RULES = [];
+try {
+  const gi = fs.readFileSync(path.join(root, '.gitignore'), 'utf8');
+  for (const raw of gi.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) continue;
+    const neg = line.startsWith('!');
+    const rawPat = (neg ? line.slice(1) : line).trim();
+    const dirOnly = /\/$/.test(rawPat);
+    // 以 / 开头 = 只匹配仓库根目录（git 的锚定模式）
+    const anchored = rawPat.startsWith('/');
+    const pat = rawPat.replace(/\/+$/, '').replace(/^\//, '');
+    if (!pat) continue;
+    IGNORE_RULES.push({
+      neg,
+      anchored,
+      dirOnly,
+      base: pat,
+      rx: globToRegExp(pat),
+      hasSlash: pat.includes('/'),
+    });
+  }
+} catch { /* 没有 .gitignore 就全都传 */ }
+
+function globToRegExp(pat) {
+  let out = '';
+  for (let i = 0; i < pat.length; i++) {
+    const c = pat[i];
+    if (c === '*') {
+      if (pat[i + 1] === '*') { out += '.*'; i++; }
+      else out += '[^/]*';
+    } else if (c === '?') {
+      out += '[^/]';
+    } else {
+      out += c.replace(/[.+^${}()|[\]\\]/g, '\\$&');
+    }
+  }
+  return new RegExp('^' + out + '$');
+}
+
+// 后面的规则覆盖前面的（跟 git 一样：最后一条匹配说了算）
+function isIgnored(rel) {
+  let ignored = false;
+  const segs = rel.split('/');
+  for (const r of IGNORE_RULES) {
+    let hit = false;
+    if (r.dirOnly) {
+      hit = segs.some((s, idx) => s === r.base && idx < segs.length - 1) || rel === r.base;
+    } else if (r.anchored) {
+      // /名字 = 只认仓库根目录那一份（scripts/tools/ 下的同名文件照常上传）
+      hit = r.rx.test(rel);
+    } else if (r.hasSlash) {
+      hit = r.rx.test(rel);
+    } else {
+      hit = r.rx.test(segs[segs.length - 1]);
+    }
+    if (hit) ignored = !r.neg;
+  }
+  return ignored;
+}
 
 // 「正在运行的这个脚本自己」要排除掉。
 // 否则你要是把它随手放在仓库根里跑，传上去的仓库里就会多出一份重复文件。
@@ -128,6 +205,7 @@ function walk(dir, rel) {
     const r = rel ? rel + '/' + e.name : e.name;
     if (e.isDirectory()) {
       if (SKIP_DIRS.has(e.name)) continue;
+      if (isIgnored(r)) { skipped.push(r + '/'); continue; }
       walk(abs, r);
     } else if (e.isFile()) {
       // 只排除「仓库根目录下、恰好是这个脚本的那一份」。
@@ -135,6 +213,7 @@ function walk(dir, rel) {
       //   随手放在根目录的  -> rel = 'upload-to-github.mjs'      -> 排除
       //   仓库里正规那份的  -> rel = 'scripts/tools/upload-to-github.mjs' -> 保留
       if (path.resolve(abs) === SELF && !r.includes('/')) continue;
+      if (isIgnored(r)) { skipped.push(r); continue; }
       files.push({ abs, rel: r, buf: fs.readFileSync(abs) });
     }
   }
@@ -153,6 +232,10 @@ if (files.length === 0 && !dryRun) {
 console.log('仓库根目录 : ' + root);
 console.log('目标仓库   : ' + owner + '/' + repo + '  (分支 ' + branch + ')');
 console.log('待上传文件 : ' + files.length + ' 个');
+if (skipped.length > 0) {
+  console.log('按 .gitignore 排除 : ' + skipped.length + ' 个');
+  for (const s of skipped) console.log('  - ' + s);
+}
 console.log('');
 
 if (dryRun) {

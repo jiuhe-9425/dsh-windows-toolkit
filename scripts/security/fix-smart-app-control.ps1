@@ -16,8 +16,15 @@
     在 SAC 开启状态下会被全线拦截。
 
     注意：SAC 没有官方的"给单个应用开例外"机制（微软原话）。
-    但 Windows Defender 的【文件夹排除项】在大量社区案例里能让 SAC 放行该目录，
-    且 SAC 仍保持开启 —— 值得一试。是否可行请先跑 check-sac.ps1 看拦截日志。
+    Windows Defender 的【文件夹排除项】能不能让 SAC 放行，**没有保证**：
+    社区里有成功案例，也有加了同样排除项照样被拦的案例（见 pitfalls D7）。
+    所以别把"加一条排除项"当成能保住 dsh 的办法。
+
+    ⚠️ 本机决策 D22（2026-12-09，用户拍板）：**SAC 永久关闭，永不重开**。
+       实测开着 SAC 的那半小时里 dsh 被拦了 12 次；而且 SAC 的拦截
+       **不写入保护历史记录**，症状是「dsh 静默失效、零报错」，没有事件日志可查。
+       → SAC 与 dsh 二选一，本机选 dsh。防银狐靠 Defender 的行为层，不靠 SAC。
+       → 本脚本在这台机器上**只用于查看状态和关闭**；要开必须显式加 -Force。
 
     开关状态（注册表比 GUI 好，因为老版本 GUI 的开关是单向的；
     25H2/26H2 起 GUI 已可来回切，注册表则任何版本都能改）：
@@ -33,6 +40,10 @@
 .PARAMETER ShowCmd
     只打印命令，不执行（需要你自己用管理员权限跑）。
 
+.PARAMETER Force
+    解除 D22 守卫，允许把 SAC 设为 1（强制）或 2（评估）。
+    本机默认【禁止】开启 —— 没有这个开关，脚本会拒绝改注册表。
+
 .EXAMPLE
     # 1) 先看状态
     powershell -ExecutionPolicy Bypass -File .\fix-smart-app-control.ps1
@@ -47,7 +58,8 @@
 [CmdletBinding()]
 param(
     [int] $State = -1,
-    [switch] $ShowCmd
+    [switch] $ShowCmd,
+    [switch] $Force
 )
 
 # ---------------------------------------------------------------------------
@@ -106,6 +118,20 @@ $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIden
     [Security.Principal.WindowsBuiltInRole]::Administrator)
 Write-Info "当前是管理员：$isAdmin"
 
+# --- D22 守卫：本机永久否决「开启 SAC」 ---
+# SAC 拦未签名的原生 .node（dsh 的依赖），没有排除项机制，Defender 排除项也救不了；
+# 拦截不写保护历史记录 -> 症状是「dsh 静默失效、零报错」。SAC 与 dsh 二选一，本机选 dsh。
+if ($State -ge 1 -and -not $Force -and -not $ShowCmd) {
+    Write-Host ""
+    Write-Host "  [X]  拒绝执行：$RegName = $State（$($StateName[$State])）" -ForegroundColor Red
+    Write-Host "      本机决策 D22：SAC 永久关闭。SAC 与 dsh 二选一，本机选 dsh。" -ForegroundColor Yellow
+    Write-Host "      实测开着 SAC 的半小时里 dsh 被拦 12 次；SAC 的拦截不写保护历史记录，" -ForegroundColor Yellow
+    Write-Host "      症状是「dsh 静默失效、零报错」，无事件日志可查。" -ForegroundColor Yellow
+    Write-Host "      确实要开（换机器 / 换任务）：加 -Force。" -ForegroundColor DarkGray
+    Write-Host ""
+    exit 1
+}
+
 # --- 只查看 ---
 if ($State -lt 0) {
     Write-Host ""
@@ -134,6 +160,11 @@ Write-Host ""
 if ($ShowCmd) {
     Write-Host "  只打印命令，不执行：" -ForegroundColor White
     Write-Host ("    reg add `"$RegPath`" /v $RegName /t REG_DWORD /d {0} /f" -f $State) -ForegroundColor Yellow
+    if ($State -ge 1) {
+        Write-Host ""
+        Write-Host "  ⚠️ 本机 D22：上面这条是【本机不要执行】的命令。" -ForegroundColor Yellow
+        Write-Host "     SAC 永久关闭；dsh 依赖未签名的 .node，开了就会被拦死。" -ForegroundColor DarkGray
+    }
     Write-Host ""
     exit 0
 }
@@ -172,4 +203,5 @@ Write-Host "  2) 浏览器打开 http://127.0.0.1:3080" -ForegroundColor DarkGra
 Write-Host "  3) Settings -> Models 填 API Key；Select workspace -> 添加并【选中】目录" -ForegroundColor DarkGray
 Write-Host ""
 Write-Host "  想恢复 SAC：把上面命令的 0 改成 1 再重启即可" -ForegroundColor DarkGray
+Write-Host "  ⚠️ 但本机 D22 已永久否决 SAC —— 别改，要保持 0" -ForegroundColor Yellow
 Write-Host ""

@@ -290,7 +290,7 @@ catch {
 }
 
 # --- 5. 上传 ---
-Write-Step '第 5 步：上传（会先建一个私有仓库）'
+Write-Step '第 5 步：上传（仓库不存在时会先建一个私有的）'
 $repoName = 'dsh-windows-toolkit'
 if ($env:GITHUB_REPO_NAME) {
     $repoName = [string]$env:GITHUB_REPO_NAME
@@ -302,7 +302,7 @@ else {
     if ($typedName -ne '') { $repoName = $typedName }
 }
 Write-Say ('仓库名 : ' + $repoName)
-Write-Say '可见性 : Private（私有）, 传完你自己转公开'
+Write-Say '可见性 : 仓库不存在时建成 Private（私有）；已存在则跳过建库，可见性保持原样'
 Write-Say ''
 Write-Say '下面会打印每一个 blob 的进度, 等它跑完...'
 Write-Say ''

@@ -8,7 +8,9 @@
       新版本 Windows 不再随系统提供这个模块）。
       但这**不代表 ASR 设不了**：
         读 -> Get-MpPreference 的 AttackSurfaceReductionRules_Ids / _Actions（微软官方读法）
-        写 -> Add-MpPreference -AttackSurfaceReductionRules_Ids ... -AttackSurfaceReductionRules_Actions ...
+        写 -> Set-MpPreference -AttackSurfaceReductionRules_Ids <完整 GUID 数组> -AttackSurfaceReductionRules_Actions <完整动作数组>
+             ⚠️ ASR 规则表是【整表替换】语义：传 1 个 GUID 就是"把其余全删"。
+                一次必须传满 GUID 数组 + 动作数组（顺序一一对应）。
 
     本脚本要回答 4 件事：
       1) Windows 版本是不是 Home（Home 版 ASR 有功能限制）
@@ -110,7 +112,8 @@ if ($mods.Count -eq 0) {
         Write-Host ''
         Write-Warn2 '**没有 Microsoft.Windows.Defender.Assessment 模块**'
         Write-Info '这个模块才提供 Get-MpAttackSurfaceReductionRule（就是那个"无法识别"的命令）。'
-        Write-Info '缺失**不影响设置** —— 读用 Get-MpPreference，写用 Add-MpPreference，都在 Management 模块里。'
+        Write-Info '缺失**不影响设置** —— 读用 Get-MpPreference，写用 Set-MpPreference，都在 Management 模块里。'
+        Write-Info '  注意：ASR 规则表是【整表替换】语义，写入时必须一次传满 GUID 数组 + 动作数组。'
     }
 }
 
@@ -137,7 +140,7 @@ if (-not $amp) {
     if ($hasIds -and $hasActs) {
         $canSet = $true
         Write-Host ''
-        Write-Ok '**能设** —— Add-MpPreference 带 ASR 参数，用它下发就行（harden-defender.ps1 就是这么干的）'
+        Write-Ok '**能设** —— Set-MpPreference 带 ASR 参数，用它下发就行（必须一次传满 GUID 数组 + 动作数组）'
     } else {
         Write-Host ''
         Write-Bad 'Add-MpPreference 不带 ASR 参数 —— 这个 Defender 模块版本太老，命令行设不了'
@@ -196,9 +199,9 @@ if ($canSet) {
 }
 Write-Info '· 第 5 步"一条都没配" -> 说明 ASR 现在完全没生效，防银狐只能靠实时保护+云保护+网络保护+CFA'
 Write-Host ''
-Write-Info '手动下发一条试试（管理员）：'
-Write-Info '  Add-MpPreference -AttackSurfaceReductionRules_Ids 9e6c4e1f-7d60-472f-ba1a-a39ef669e4b2 -AttackSurfaceReductionRules_Actions 2'
-Write-Info '  （2 = 审核模式，只记录不拦，安全）'
+Write-Info '想手动改 ASR 规则（管理员）：'
+Write-Info '  不要单条下发 —— ASR 规则表是【整表替换】语义，传 1 个 GUID 会把其余规则全删。'
+Write-Info '  安全做法：D:\deliver\reference\restore-asr.ps1（一次写全表，写完逐 GUID 深比对动作值）。'
 Write-Host ''
 Write-Info '改全部设置的脚本：'
 Write-Info '  powershell -ExecutionPolicy Bypass -File .\harden-defender.ps1 -Apply -WhatIf'

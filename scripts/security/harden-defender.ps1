@@ -140,10 +140,11 @@ function Invoke-WithTimeout {
 #     审核组 = 误报率偏高的（Office 家族、混淆脚本、流行率），先记录两周再转阻止
 # ---------------------------------------------------------------------------
 $AsrRules = @(
-    # ---- 阻止组（8 条）----
+    # ---- block group (7 rules) ----
     @{ Guid = '9e6c4e1f-7d60-472f-ba1a-a39ef669e4b2'; Action = 1; Desc = '阻止从 lsass 进程内存窃取凭据（Mimikatz 类）'; Promote = $true; Note = 'dsh 不读 lsass，可放心转阻止' }
     @{ Guid = 'e6db77e5-3df2-4cf1-b95a-636979351e5b'; Action = 1; Desc = '阻止通过 WMI 事件订阅做持久化（银狐常用）'; Promote = $true; Note = 'dsh 不建 WMI 订阅，可放心转阻止' }
-    @{ Guid = '56a863a9-875e-4185-98a7-b882c64b5ce5'; Action = 1; Desc = '阻止滥用易受攻击的已签名驱动'; Promote = $true; Note = '微软 standard protection 三条之一。**2026-11-29 实测：本机零命中**（Intel Arc 130T 驱动 32.0.101.8243 不在微软清单里）→ 转阻止当场不拦任何东西。尾部风险：清单会动态更新，且已加载驱动要重启才生效' }
+    # ---- disabled group (D12: permanently off, never promote) ----
+    @{ Guid = '56a863a9-875e-4185-98a7-b882c64b5ce5'; Action = 0; Desc = 'Vulnerable-driver abuse rule - DISABLED on purpose (D12)'; Promote = $false; Note = 'D12 (2026-11-28): must stay Action=0 forever. Blocking it risks the Intel Arc driver being caught by a later Defender definition update -> GPU disappears after a reboot and Ollama falls back to CPU. Never promote to audit or block.' }
     @{ Guid = 'b2b3f03d-6a65-4f7b-a9c7-1c7ef74a9ba4'; Action = 1; Desc = '阻止从 U 盘运行未签名/不受信任的进程'; Promote = $true; Note = 'dsh 从 C 盘运行，不受影响；但你自己从 U 盘点开未签名 exe 会被拦' }
     @{ Guid = '26190899-1602-49e8-8b27-eb1d0a1ce869'; Action = 1; Desc = '阻止 Office 通信程序（Outlook 等）创建子进程 —— 挡邮件附件投递'; Promote = $true; Note = '与 dsh 无关；代价是 Outlook 里的附件打不开' }
     @{ Guid = '75668c1f-73b5-4cf0-bb93-3ecf5cb7cc84'; Action = 1; Desc = '阻止 Office 程序向其他进程注入代码（挡侧加载）'; Promote = $true; Note = '与 dsh 无关' }
@@ -162,6 +163,8 @@ $AsrRules = @(
 
 $AsrBlock = @($AsrRules | Where-Object { $_.Action -eq 1 })
 $AsrAudit = @($AsrRules | Where-Object { $_.Action -eq 2 })
+
+$AsrDisabled = @($AsrRules | Where-Object { $_.Action -eq 0 })
 
 Write-Host ''
 Write-Host '  Defender 加固体检（目标是挡银狐，不是 SAC）' -ForegroundColor White
@@ -226,11 +229,11 @@ if ($mp) {
     elseif ($ssc -eq 0) { Write-Warn2 '自动样本提交：关（只送安全样本）—— 可改成送所有样本' }
     else { Write-Info ('自动样本提交：' + $ssc) }
     $np = [string]$mp.EnableNetworkProtection
-    if ($np -eq 'Enabled') { Write-Ok '网络保护：开（能挡 C2 和钓鱼站点）' }
+    if ($np -eq 1 -or $np -eq 'Enabled') { Write-Ok '网络保护：开（能挡 C2 和钓鱼站点）' }
     else { Write-Warn2 ('网络保护：' + $np + ' —— 建议开，能在恶意流量建立连接前就掐掉') }
     $cfa = [string]$mp.EnableControlledFolderAccess
-    if ($cfa -eq 'Enabled') { Write-Ok '受控文件夹访问：开（挡勒索软件改你的文档）' }
-    elseif ($cfa -eq 'AuditMode') { Write-Ok '受控文件夹访问：审核模式（只记录不拦，安全）' }
+    if ($cfa -eq 1 -or $cfa -eq 'Enabled') { Write-Ok '受控文件夹访问：开（挡勒索软件改你的文档）' }
+    elseif ($cfa -eq 2 -or $cfa -eq 'AuditMode') { Write-Ok '受控文件夹访问：审核模式（只记录不拦，安全）' }
     else { Write-Warn2 ('受控文件夹访问：' + $cfa + ' —— 开发机上建议先设审核模式') }
 } else {
     Write-Warn2 ('读不到 Defender 配置' + $(if ($res.Error) { '：' + $res.Error } else { '' }))
@@ -389,7 +392,7 @@ foreach ($x in $AsrRules) {
     if ($ruleNames.ContainsKey($g)) { $name = $ruleNames[$g] }
     $curTxt = Get-ActionName $cur
     $tag = if ($configured) { '[' + $curTxt + ']' } else { '[未配置]' }
-    $goal = if ($x.Action -eq 1) { '阻止' } else { '审核' }
+    $goal = if ($x.Action -eq 1) { '阻止' } elseif ($x.Action -eq 0) { '禁用' } else { '审核' }
     Write-Host ('      ' + $tag + ' ' + $x.Guid + '   -> ' + $goal) -ForegroundColor DarkGray
     Write-Dim ('             说明：' + $x.Desc)
     Write-Dim ('             理由：' + $x.Note)
@@ -456,9 +459,15 @@ if (-not $Apply) {
     Write-Host '  ---------------- 结论 ----------------' -ForegroundColor White
     Write-Host ''
     Write-Info '【实测】Defender 底座是好的：实时保护开、云保护高级、样本提交开、篡改防护在。'
-    Write-Info '【但】策略层基本是空的：ASR 规则一条没配、网络保护没开、受控文件夹访问没开。'
-    Write-Info '也就是说 Defender 在"扫描病毒"，但对银狐那种【行为】（侧加载 / WMI 持久化 /'
-    Write-Info 'lsass 偷凭据 / U 盘和邮件落地）没有任何规则约束 —— 这段路是裸的。'
+    $asrN = $cfgIds.Count
+    $nBlock = 0; $nAudit = 0; $nDisabled = 0
+    for ($i = 0; $i -lt $cfgIds.Count; $i++) {
+        $a = 0
+        if ($i -lt $cfgActs.Count) { $a = [int]$cfgActs[$i] }
+        if ($a -eq 1) { $nBlock++ } elseif ($a -eq 2) { $nAudit++ } elseif ($a -eq 0) { $nDisabled++ }
+    }
+    Write-Info ('[D15] 策略层现状: ASR 已配置 ' + $asrN + ' 条 (阻止 ' + $nBlock + ' / 审核 ' + $nAudit + ' / 禁用 ' + $nDisabled + '); EnableNetworkProtection=' + $np + '; EnableControlledFolderAccess=' + $cfa)
+    Write-Info '  (Policy strength is decided by each rule ACTION, not by the rule count. A non-admin run may read placeholder strings for exclusions.)'
     Write-Host ''
     Write-Info 'SAC 那把刀：对 dsh 不可用（dsh 的 .node 未签名，SAC 没有单应用白名单，'
     Write-Info 'Defender 排除项对它也无效），对银狐也基本没用（被盗证书也算有签名）。'
@@ -476,6 +485,7 @@ if (-not $Apply) {
     Write-Host ''
     Write-Info '改动清单：云保护->高级、样本提交->全送、网络保护->开、受控文件夹访问->审核模式、'
     Write-Info ('ASR ' + $AsrBlock.Count + ' 条设阻止 + ' + $AsrAudit.Count + ' 条设审核。')
+    Write-Info ('ASR: ' + $AsrBlock.Count + ' block, ' + $AsrAudit.Count + ' audit, ' + $AsrDisabled.Count + ' disabled (D12, must stay 0)')
     Write-Info '排除项一个字都不会动 —— dsh 不会被这次操作弄坏。'
     Write-Host ''
     Write-Info 'SAC：**你随时可以改主意**。Windows 11 26H2 的开关能来回切，'
@@ -521,20 +531,25 @@ Write-Host ''
 $ok = 0
 $skip = 0
 $fail = 0
+# --- D14 (2026-12-09): write the ASR table in ONE call with FULL parallel arrays ---
+# On this machine Add-MpPreference ALSO rewrites the whole rule table (it is NOT additive).
+# A single-element array wiped all 16 ASR rules on 2026-12-09 16:37:34.
+# Always pass the complete id/action arrays, then deep-diff every GUID -> action.
+$pending = 0
+$asrIds = @()
+$asrActs = @()
 foreach ($p in $plan) {
-    # 只有"本机读到了这条规则、且动作已经是对的"才跳过。
-    # 读不到规则表（$p.Exists = $false）时**照样尝试** ——
-    # 读不到 ≠ 不存在；而 GUID 写错时 Add-MpPreference 会报错，不会静默失效。
-    if ($p.Current -eq $p.Action) { $skip++; continue }
-    try {
-        # 用 Add-MpPreference 逐条加：Set-MpPreference 会把整个规则表覆盖掉
-        Add-MpPreference -AttackSurfaceReductionRules_Ids $p.Guid -AttackSurfaceReductionRules_Actions $p.Action -ErrorAction Stop
-        Write-Ok (Fmt '[{0}] {1}' @((Get-ActionName $p.Action), $p.Desc))
-        $ok++
-    } catch {
-        Write-Warn2 ($p.Desc + ' 设置失败：' + $_.Exception.Message)
-        $fail++
-    }
+    $asrIds += [string]$p.Guid
+    $asrActs += [int]$p.Action
+    if ($p.Current -eq $p.Action) { $skip++ } else { $pending++ }
+}
+try {
+    Set-MpPreference -AttackSurfaceReductionRules_Ids ([string[]]$asrIds) -AttackSurfaceReductionRules_Actions ([int[]]$asrActs) -ErrorAction Stop
+    $ok = $pending
+    Write-Ok (Fmt 'ASR rules written in one call: {0} of {1}' @($asrIds.Count, $plan.Count))
+} catch {
+    $fail = $asrIds.Count
+    Write-Warn2 ('ASR table write FAILED: ' + $_.Exception.Message)
 }
 Write-Host ''
 Write-Ok (Fmt 'ASR 规则：改动 {0} 条，已经是对的 {1} 条，失败 {2} 条' @($ok, $skip, $fail))
@@ -555,7 +570,14 @@ if ($afterIds.Count -gt 0) {
     $landed = 0
     foreach ($p in $plan) {
         $g = $p.Guid.ToLower()
-        if ($afterIds -contains $g) { $landed++ } else { Write-Warn2 ('未生效：' + $p.Guid + '  ' + $p.Desc) }
+        if ($afterIds -contains $g) {
+            $wantAct = [int]$p.Action
+            $gotAct = -1
+            for ($j = 0; $j -lt $afterIds.Count; $j++) {
+                if ($afterIds[$j] -eq $g) { $gotAct = [int]$afterActs[$j] }
+            }
+            if ($gotAct -eq $wantAct) { $landed++ } else { Write-Warn2 ('ACTION MISMATCH: ' + $p.Guid + ' want=' + $wantAct + ' got=' + $gotAct) }
+        } else { Write-Warn2 ('NOT APPLIED: ' + $p.Guid) }
     }
     Write-Ok (Fmt '计划 {0} 条，实际生效 {1} 条（本机已配置规则共 {2} 条）' @($plan.Count, $landed, $afterIds.Count))
 } else {

@@ -13,7 +13,7 @@
 - This repo has **no affiliation with DeepSeek, Lenovo, or Ollama** — it is a personal
   consolidation of hands-on notes.
 - Some scripts **modify system security settings, the registry, and installed software**:
-  - `harden-defender.ps1` requires **Administrator** and applies ASR rules (8 block + 8 audit)
+  - `harden-defender.ps1` requires **Administrator** and applies ASR rules (7 block + 8 audit + 1 disabled)
   - `fix-smart-app-control.ps1` changes the SAC state
   - `install-ollama-cn.ps1` installs software; `fix-ollama-dual-instance.ps1` edits auto-start entries
 - **Read before running.** Every script that actually changes something defaults to
@@ -42,12 +42,12 @@
 
 | | |
 |---|---|
-| **47 PowerShell scripts + 1 from-scratch Node service + 4 Node tools** | Install, background service, auto-start, long-term memory, hardening — end to end |
-| **1400-line pitfall manual** | 52 real traps, each written as symptom → root cause → fix → **how to prove the fix** |
-| **47/47 automated checks green** | Real PowerShell parser + tree-sitter + a delivery self-check |
+| **48 PowerShell scripts + 1 from-scratch Node service + 5 Node tools** | Install, background service, auto-start, long-term memory, hardening — end to end |
+| **1442-line pitfall manual** | 53 real traps, each written as symptom → root cause → fix → **how to prove the fix** |
+| **48/48 automated checks green** | Real PowerShell parser + tree-sitter + a delivery self-check, backed by a **reverse test** for the checker itself |
 | **Zero external services** | The memory engine is built on Node's built-in `node:sqlite` — no third-party memory SaaS |
 | **Local model at 100% GPU** | Intel Arc integrated GPU, no dGPU; window capped at 32768, model-visible tools cut from **41 to 18** |
-| **Defender hardening** | 16 ASR rules (8 block + 8 audit), each **read back and verified** after applying |
+| **Defender hardening** | 16 ASR rules (7 block + 8 audit + 1 disabled), each **read back and verified** after applying |
 
 ### What was actually hard
 
@@ -75,7 +75,7 @@ Writing the scripts was easy. Figuring out **why something was wrong** was not:
    `exit 1` if anything is off
 3. **Keep the evidence** — per-entry diffs of the whole config tree, GUID-classified
    event logs, read-back verification
-4. **Write it down** — 1400 lines, so the next person does not step on the same landmines
+4. **Write it down** — 1442 lines, so the next person does not step on the same landmines
 
 > Full list: **[`docs/pitfalls.md`](docs/pitfalls.md)** (Chinese).
 
@@ -94,7 +94,7 @@ Getting dsh running is not the hard part. The hard part is everything after:
 
 That is dozens of traps, and most of them come from **PowerShell 5.1 language semantics**
 and **Windows default behaviour** rather than from dsh itself.
-This repo packages the whole thing: **47 scripts + a pitfall manual**.
+This repo packages the whole thing: **48 scripts + a pitfall manual**.
 
 > ⚠️ **These scripts modify system configuration** (Defender rules, the SAC registry
 > switch, files under your user profile). Every script that writes to the system
@@ -307,7 +307,8 @@ powershell -ExecutionPolicy Bypass -File .\scripts\diagnose\check-after-upgrade.
 | `print-tools.mjs` | Count the tools the **current session actually sends** to the model |
 | `diag-session-err.mjs` | Mine the session log for errors by keyword |
 | `clear-store-pending.ps1` | Clean up a pending installer left in the Lenovo App Store (read-only by default; `-Delete` to actually delete) |
-| `validate-delivery.mjs` | Delivery self-check (BOM / mojibake / PS 5.1 compat / collection safety / **argument-mode truncation**) |
+| `validate-delivery.mjs` | Delivery self-check (BOM / mojibake / PS 5.1 compat / collection safety / **argument-mode truncation** / **ASR whole-table writes** / **Defender enum comparisons** / **LF line endings**) |
+| `validate-delivery.reverse-test.mjs` | A **reverse test** for the checker itself: builds deliberately broken files and asserts the gate really catches them (and does not cry wolf) |
 | `upload-to-github.mjs` | **No Git, no drag-and-drop**: publish the whole repo over the GitHub API (`blobs → trees → commits → refs`), then read every file back and compare bytes |
 | `github-oneclick.ps1` | **One-click publish**: asks for your username -> opens the token page -> reads the token **from your clipboard** (no typing 40 chars) -> creates a private repo -> uploads -> verifies byte by byte |
 
@@ -326,7 +327,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\diagnose\check-after-upgrade.
 
 | File | Contents |
 |---|---|
-| **[docs/pitfalls.md](docs/pitfalls.md)** | **The pitfall manual** (52 entries: symptom → root cause → fix → how to prove it) — the most valuable part of this repo (Chinese) |
+| **[docs/pitfalls.md](docs/pitfalls.md)** | **The pitfall manual** (53 entries: symptom → root cause → fix → how to prove it) — the most valuable part of this repo (Chinese) |
 | **[docs/reference-environment.md](docs/reference-environment.md)** | Reference environment (hardware/software/paths/final parameters) + a checklist for changing machines |
 | **[CONTRIBUTING.md](CONTRIBUTING.md)** | What a good pitfall / script contribution looks like |
 
