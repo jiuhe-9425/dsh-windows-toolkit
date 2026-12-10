@@ -298,8 +298,18 @@ if ($env:GITHUB_REPO_NAME) {
 else {
     Write-Say '如果你已经在网页上建好了一个库, 名字要跟这里**完全一样**。'
     Write-Say '没建过就直接按回车(用默认名, 脚本会帮你建一个)。'
-    $typedName = ([string](Read-Host '仓库名')).Trim()
-    if ($typedName -ne '') { $repoName = $typedName }
+    $typedName = ([string](Read-Host '仓库名（只填名字，别粘整条网址）')).Trim()
+    if ($typedName -ne '') {
+        # 用户很可能把整条仓库网址粘进来了 —— 自动只取最后一段，并说明
+        # （2026-12-09 真实踩过：仓库名变成 "https://github.com/xxx/yyy"，
+        #   建库被 422 跳过，上传 blob 时 404，错误信息完全指不到真凶）
+        if ($typedName -match '^https?://' -or $typedName -match 'github\.com/') {
+            $last = ($typedName.TrimEnd('/') -split '/')[-1]
+            Write-Say ('  你粘的是网址 —— 自动只取最后一段当仓库名: ' + $last)
+            $typedName = $last
+        }
+        $repoName = $typedName
+    }
 }
 Write-Say ('仓库名 : ' + $repoName)
 Write-Say '可见性 : 仓库不存在时建成 Private（私有）；已存在则跳过建库，可见性保持原样'

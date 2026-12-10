@@ -256,25 +256,81 @@ if (!token && !dryRun) {
 
 
 // ---------------------------------------------------------------------------
-// 通用请求
+// 通用请求（含瞬时故障重试）
+//
+// 2026-12-10 真实踩过：GitHub 侧偶发 504（"We couldn't respond to your request
+// in time."），脚本当场 process.exit(1)，60 多个文件传到一半就断了。
+//
+// 5xx / 429 / 网络层抖动都是**瞬时**故障，退避几秒再打基本都能过；
+// 4xx（401 权限、404 路径、422 参数）是**真错**，重试只会白白浪费时间。
+// 所以只对瞬时错误重试：指数退避 + 随机抖动，最多重试 6 次。
 // ---------------------------------------------------------------------------
-async function api(method, url, body) {
-  const res = await fetch(url, {
-    method,
-    headers: Object.assign({}, H, body ? { 'Content-Type': 'application/json' } : {}),
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  const txt = await res.text();
-  let json = null;
-  try { json = txt ? JSON.parse(txt) : null; } catch { /* 非 JSON 响应 */ }
-  if (!res.ok) {
-    const msg = (json && (json.message || (json.errors && JSON.stringify(json.errors)))) || txt.slice(0, 300);
-    const err = new Error(method + ' ' + url + ' -> ' + res.status + ' ' + msg);
-    err.status = res.status;
-    err.body = json;
-    throw err;
+const RETRY_STATUS = new Set([408, 429, 500, 502, 503, 504]);
+const RETRY_MAX = 6;            // 最多重试 6 次（合计最多 7 次请求）
+const RETRY_BASE_MS = 2000;     // 首次退避 2 秒
+const RETRY_MAX_MS = 30000;     // 单次退避上限 30 秒
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function shortUrl(u) {
+  return String(u).replace(API, '');
+}
+
+async function backoff(attempt, label, maxRetry, retryAfter) {
+  let wait = RETRY_BASE_MS * Math.pow(2, attempt);
+  const ra = parseInt(retryAfter, 10);
+  if (Number.isFinite(ra) && ra > 0) wait = Math.max(wait, ra * 1000);
+  wait = Math.min(wait, RETRY_MAX_MS);
+  wait += Math.floor(Math.random() * 500);   // 抖动，避免和别的客户端同一秒齐打
+  console.log('  [重试] ' + label + ' —— ' + (wait / 1000).toFixed(1)
+    + ' 秒后重试（第 ' + (attempt + 2) + '/' + (maxRetry + 1) + ' 次尝试）');
+  await sleep(wait);
+}
+
+async function api(method, url, body, opts) {
+  const o = opts || {};
+  const maxRetry = o.maxRetry === undefined ? RETRY_MAX : o.maxRetry;
+  const label = method + ' ' + shortUrl(url);
+
+  for (let attempt = 0; ; attempt++) {
+    let res;
+    let txt;
+    try {
+      res = await fetch(url, {
+        method,
+        headers: Object.assign({}, H, body ? { 'Content-Type': 'application/json' } : {}),
+        body: body ? JSON.stringify(body) : undefined,
+        signal: AbortSignal.timeout(o.timeoutMs || 60000),
+      });
+      txt = await res.text();
+    } catch (e) {
+      // 网络层错误（连接被重置 / 读超时 / DNS 抖动）——同样按瞬时故障处理
+      if (attempt >= maxRetry) throw e;
+      const code = (e.cause && e.cause.code) || e.name || 'ERR';
+      await backoff(attempt, label + ' 网络错误(' + code + ')', maxRetry, null);
+      continue;
+    }
+
+    let json = null;
+    try { json = txt ? JSON.parse(txt) : null; } catch { /* 非 JSON 响应 */ }
+
+    if (!res.ok) {
+      const msg = (json && (json.message || (json.errors && JSON.stringify(json.errors)))) || txt.slice(0, 300);
+      // 403 也可能是二级限流（secondary rate limit），看消息体里有没有 rate limit
+      const rateLimited = res.status === 429
+        || (res.status === 403 && /rate limit|abuse detection/i.test(String(msg)));
+      if ((RETRY_STATUS.has(res.status) || rateLimited) && attempt < maxRetry) {
+        await backoff(attempt, label + ' HTTP ' + res.status + ' ' + String(msg).slice(0, 120),
+          maxRetry, res.headers.get('retry-after'));
+        continue;
+      }
+      const err = new Error(method + ' ' + url + ' -> ' + res.status + ' ' + msg);
+      err.status = res.status;
+      err.body = json;
+      throw err;
+    }
+    return json;
   }
-  return json;
 }
 
 // git blob 的 sha：sha1("blob <字节数>\0" + 内容)
@@ -334,6 +390,8 @@ for (const f of files) {
       sha = e.body.sha;            // 同内容 blob 已存在，GitHub 会把 sha 回给你
     } else {
       console.error('  [X] blob 上传失败: ' + f.rel + ' -> ' + e.message);
+      console.error('      已自动重试 ' + RETRY_MAX + ' 次仍失败。确认网络能到 api.github.com 后再跑一次即可，'
+        + '本脚本是幂等的（内容相同的 blob / tree 不会重复提交）。');
       process.exit(1);
     }
   }
@@ -355,33 +413,84 @@ console.log('  tree 已创建: ' + treeRes.sha);
 
 // ---------------------------------------------------------------------------
 // 4. 建 commit
+//
+// 幂等优先：每次要建提交之前，先看远端分支头的 tree。
+//   - tree 已经是我们刚建的 tree  -> 说明上一次请求其实落地了（或内容没变），直接复用，**不重复建提交**
+//   - 否则                        -> 才 POST
+//
+// 为什么不能无脑重试 POST /git/commits：
+//   blob 和 tree 的 sha 是**内容算出来的**，重试多少次结果都一样，安全。
+//   commit 的 sha 里含 GitHub 自己打的时间戳，同样的 tree+message 再发一次，
+//   拿到的是**另一个 sha**，仓库里就会多出一个内容完全相同的提交。
+//   所以提交这一步自己管重试：每轮先查 HEAD，落地了就收手。
 // ---------------------------------------------------------------------------
-let parentShas = [];
-try {
-  const ref = await api('GET', API + '/repos/' + owner + '/' + repo + '/git/ref/heads/' + branch);
-  parentShas = [ref.object.sha];
-} catch (e) {
-  if (e.status !== 404) throw e;
-  console.log('  （分支 ' + branch + ' 不存在，将创建新分支）');
+async function headCommitSha() {
+  try {
+    const ref = await api('GET', API + '/repos/' + owner + '/' + repo + '/git/ref/heads/' + branch);
+    return ref.object.sha;
+  } catch (e) {
+    if (e.status === 404) return null;      // 分支还不存在
+    throw e;
+  }
 }
-const commitRes = await api('POST', API + '/repos/' + owner + '/' + repo + '/git/commits',
-  { message: message, tree: treeRes.sha, parents: parentShas });
-console.log('  commit 已创建: ' + commitRes.sha);
+
+async function commitTreeSha(sha) {
+  const c = await api('GET', API + '/repos/' + owner + '/' + repo + '/git/commits/' + sha);
+  return (c && c.tree) ? c.tree.sha : null;
+}
+
+let commitSha = null;
+
+for (let attempt = 0; attempt <= RETRY_MAX; attempt++) {
+  const head = await headCommitSha();
+  if (head) {
+    let t = null;
+    try { t = await commitTreeSha(head); } catch { /* 读不到就当没这回事 */ }
+    if (t === treeRes.sha) {
+      commitSha = head;
+      console.log('  远端分支头的 tree 与本次一致，复用该提交（幂等，不新建）: ' + commitSha);
+      break;
+    }
+  }
+  try {
+    const commitRes = await api('POST', API + '/repos/' + owner + '/' + repo + '/git/commits',
+      { message: message, tree: treeRes.sha, parents: head ? [head] : [] },
+      { maxRetry: 0 });                       // 重试由本循环管，不要 api() 里再重试
+    commitSha = commitRes.sha;
+    console.log('  commit 已创建: ' + commitSha);
+    break;
+  } catch (e) {
+    if (attempt >= RETRY_MAX) throw e;
+    // 下一轮开头会先查 HEAD —— 上一次如果其实落地了，这一步就会发现，然后收手
+    await backoff(attempt, 'POST /git/commits ' + String(e.message).slice(0, 120), RETRY_MAX, null);
+  }
+}
 
 // ---------------------------------------------------------------------------
 // 5. 更新 ref
 // ---------------------------------------------------------------------------
-try {
-  await api('PATCH', API + '/repos/' + owner + '/' + repo + '/git/refs/heads/' + branch,
-    { sha: commitRes.sha, force: false });
-  console.log('  分支 ' + branch + ' 已更新');
-} catch (e) {
-  if (e.status === 422) {
-    await api('POST', API + '/repos/' + owner + '/' + repo + '/git/refs',
-      { ref: 'refs/heads/' + branch, sha: commitRes.sha });
-    console.log('  分支 ' + branch + ' 已创建');
-  } else {
-    throw e;
+const curHead = await headCommitSha();
+if (curHead === commitSha) {
+  console.log('  分支 ' + branch + ' 已经指向该提交，无需更新');
+} else {
+  try {
+    await api('PATCH', API + '/repos/' + owner + '/' + repo + '/git/refs/heads/' + branch,
+      { sha: commitSha, force: false });
+    console.log('  分支 ' + branch + ' 已更新');
+  } catch (e) {
+    if (e.status === 422) {
+      // 可能是分支还不存在；也可能是刚才其实更新成功了。重试之前先问一句。
+      const h2 = await headCommitSha();
+      if (h2 === commitSha) {
+        console.log('  分支 ' + branch + ' 已指向该提交');
+      } else {
+        await api('POST', API + '/repos/' + owner + '/' + repo + '/git/refs',
+          { ref: 'refs/heads/' + branch, sha: commitSha });
+        console.log('  分支 ' + branch + ' 已创建');
+      }
+    } else {
+      throw e;
+    }
   }
 }
 console.log('');
