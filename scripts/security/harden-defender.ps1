@@ -588,8 +588,12 @@ Write-Info 'ASR 事件日志（Microsoft-Windows-Windows Defender/Operational）
 Write-Info '  **1121 = 阻止模式真的拦了操作**   **1122 = 审核模式只记录**（微软官方口径，别记反了）'
 Write-Info '  应用程序和服务日志 -> Microsoft -> Windows -> Windows Defender -> 操作'
 Write-Info '观察一两周没有误报，再把「建议转阻止」的规则转成阻止（脚本里 $AsrRules 的 Action 从 2 改成 1）。'
+Write-Info '  ⚠️ 例外：56a863a9（驱动规则）按 D12 必须永远保持 Action=0（禁用），既不转审核、也不转阻止。'
+Write-Info '     理由（2026-12-26 D26 更正、2026-12-27 D27 收窄措辞）：转阻止 = 防御纵深倒退 —— 本机可观测到的驱动拦截来自 OS 级 Vulnerable Driver Blocklist + HVCI；'
+Write-Info '     本规则在 Block 模式实跑 12 次重启、1121/1122 命中 0 条，GPU 一直正常（D12 当初「会拦掉核显驱动 -> GPU 消失」的因果链在本机没有证据支持；本机观察期内未观测到本规则命中或导致 GPU 丢失）。'
+Write-Info '     下面那份例外清单里已经包含它 —— 改 Action 时别把它当漏网之鱼。'
 Write-Host ''
-Write-Warn2 '这几条建议**长期停在审核**，别转阻止（这台机器跑着 dsh）：'
+Write-Warn2 '这几条建议**长期停在审核**，别转阻止（这台机器跑着 dsh）。驱动规则 56a863a9 是例外：按 D12 它要长期**禁用（Action=0）**，不是审核。'
 foreach ($x in @($AsrRules | Where-Object { -not $_.Promote })) {
     Write-Dim ('   ' + $x.Guid + '  ' + $x.Desc)
     Write-Dim ('        原因：' + $x.Note)
@@ -597,8 +601,10 @@ foreach ($x in @($AsrRules | Where-Object { -not $_.Promote })) {
 Write-Info '其余审核规则（Office 家族 / PSExec / JS-VBS）不影响 dsh，观察没误报就可以转阻止。'
 Write-Host ''
 Write-Info '自查命令（管理员）：'
-Write-Info '  Get-MpAttackSurfaceReductionRule | Select-Object RuleName, Action'
 Write-Info '  Get-MpPreference | Select-Object -ExpandProperty AttackSurfaceReductionRules_Ids'
+Write-Info '  Get-MpPreference | Select-Object -ExpandProperty AttackSurfaceReductionRules_Actions'
+Write-Info '  （两条数组按位置一一对应；查某一条的动作值用它们，别只数条数）'
+Write-Info '  注意：Get-MpAttackSurfaceReductionRule 在 26H2 上不存在（Assessment 模块不再随系统提供），别照抄旧版命令 —— 读法见本脚本第 4 步的说明。'
 Write-Host ''
 Write-Info '排除项一个字都没动 —— dsh 不会被这次操作弄坏。'
 Write-Host ''
