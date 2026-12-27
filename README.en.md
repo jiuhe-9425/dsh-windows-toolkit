@@ -35,7 +35,7 @@
 
 > **In one line**: a non-CS student turned their laptop into a local AI assistant that
 > works offline, remembers across sessions, and is not silently stolen by infostealers —
-> by reverse-engineering a new tool's internals, hitting 52 traps, and documenting
+> by reverse-engineering a new tool's internals, hitting 70 traps, and documenting
 > every single one in a reproducible way.
 
 ### Results
@@ -43,7 +43,7 @@
 | | |
 |---|---|
 | **48 PowerShell scripts + 1 from-scratch Node service + 5 Node tools** | Install, background service, auto-start, long-term memory, hardening — end to end |
-| **1442-line pitfall manual** | 53 real traps, each written as symptom → root cause → fix → **how to prove the fix** |
+| **Pitfall manual** | 70 real traps + 10 general self-check rules (measured 2026-12-28; the manual grows as it is corrected, so recount before citing), each written as symptom → root cause → fix → **how to prove the fix** |
 | **48/48 automated checks green** | Real PowerShell parser + tree-sitter + a delivery self-check, backed by a **reverse test** for the checker itself |
 | **Zero external services** | The memory engine is built on Node's built-in `node:sqlite` — no third-party memory SaaS |
 | **Local model at 100% GPU** | Intel Arc integrated GPU, no dGPU; window capped at 32768, model-visible tools cut from **41 to 18** |
@@ -75,7 +75,7 @@ Writing the scripts was easy. Figuring out **why something was wrong** was not:
    `exit 1` if anything is off
 3. **Keep the evidence** — per-entry diffs of the whole config tree, GUID-classified
    event logs, read-back verification
-4. **Write it down** — 1442 lines, so the next person does not step on the same landmines
+4. **Write it down** — a whole manual, so the next person does not step on the same landmines
 
 > Full list: **[`docs/pitfalls.md`](docs/pitfalls.md)** (Chinese).
 
@@ -327,7 +327,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\diagnose\check-after-upgrade.
 
 | File | Contents |
 |---|---|
-| **[docs/pitfalls.md](docs/pitfalls.md)** | **The pitfall manual** (53 entries: symptom → root cause → fix → how to prove it) — the most valuable part of this repo (Chinese) |
+| **[docs/pitfalls.md](docs/pitfalls.md)** | **The pitfall manual** (70 traps + 10 self-check rules: symptom → root cause → fix → how to prove it) — the most valuable part of this repo (Chinese) |
 | **[docs/reference-environment.md](docs/reference-environment.md)** | Reference environment (hardware/software/paths/final parameters) + a checklist for changing machines |
 | **[CONTRIBUTING.md](CONTRIBUTING.md)** | What a good pitfall / script contribution looks like |
 

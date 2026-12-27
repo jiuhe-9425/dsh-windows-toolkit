@@ -12,7 +12,7 @@ wired to a **local Ollama model**, with a **zero-dependency long-term memory MCP
 **background/auto-start**, and **Defender hardening**.
 
 The real value of this repo is not the scripts — it is
-**[docs/pitfalls.md](docs/pitfalls.md)**: 53 hard-won traps, each written as
+**[docs/pitfalls.md](docs/pitfalls.md)**: 70 hard-won traps, each written as
 **symptom → root cause → fix → how to prove the fix**, covering
 PowerShell 5.1 language semantics, Chinese-username encoding disasters,
 dsh's patch/preset merge semantics, Defender ASR behaviour, and Ollama/GPU quirks.
@@ -54,14 +54,14 @@ Intel Arc integrated GPU (no dGPU) · dsh 0.2.2-rc.5 · Ollama 0.40.x
 ## 我做了什么 · What I built
 
 > **一句话**：一个非科班学生，为了让自己的笔记本变成一台「能长期用、不联网也能用、还不会被银狐偷走」的本地 AI 助手，
-> 逆向了一个新工具的内部机制、踩了 53 个坑、把每一个坑都写成了可复现的文档。
+> 逆向了一个新工具的内部机制、踩了 70 个坑、把每一个坑都写成了可复现的文档。
 
 ### 成果
 
 | | |
 |---|---|
 | **48 个 PowerShell 脚本 + 1 个自研 Node 服务 + 5 个 Node 工具** | 从零安装到后台常驻、开机自启、长期记忆、安全加固，全流程覆盖 |
-| **1442 行踩坑手册** | 53 个真实陷阱，每条写成「现象 → 真因 → 解法 → **怎么自证**」 |
+| **踩坑手册** | 70 个真实陷阱 + 10 条通用自检纪律（2026-12-28 实测；手册随订正增长，引用前请按当时实测重数），每条写成「现象 → 真因 → 解法 → **怎么自证**」 |
 | **48/48 自动校验通过** | 真 PowerShell 解析器 + tree-sitter + 交付体检三道关，全绿；门禁另有**反向测试**兜底 |
 | **零外部服务** | 长期记忆库用 Node 内置 `node:sqlite` 实现，不依赖任何第三方记忆 SaaS |
 | **本地模型 100% 跑在 GPU 上** | Intel Arc 核显，无独显；上下文压到 32768，模型可见工具从 **41 砍到 18** |
@@ -86,7 +86,7 @@ Intel Arc integrated GPU (no dGPU) · dsh 0.2.2-rc.5 · Ollama 0.40.x
 1. **不猜，只对照** —— 改一个值，同时跑「改 / 删 / 换序」三组，用生效值说话
 2. **脚本自己体检** —— 写系统的脚本先备份、写前写后各自检一次，不过就 `exit 1`
 3. **每个坑都留证据** —— 整棵配置树的逐条 diff、事件日志的 GUID 分类、回读验证
-4. **写下来** —— 1442 行手册，所以**下一个人不用再踩一遍**
+4. **写下来** —— 整整一本手册，所以**下一个人不用再踩一遍**
 
 > 详细清单见 **[`docs/pitfalls.md`](docs/pitfalls.md)**。
 
@@ -343,7 +343,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\diagnose\check-after-upgrade.
 
 | 文件 | 内容 |
 |---|---|
-| **[docs/pitfalls.md](docs/pitfalls.md)** | **踩坑手册**（53 条，现象→真因→解法→自证）—— 本仓库最有价值的部分 |
+| **[docs/pitfalls.md](docs/pitfalls.md)** | **踩坑手册**（70 条坑 + 10 条通用自检纪律，现象→真因→解法→自证）—— 本仓库最有价值的部分 |
 | **[docs/reference-environment.md](docs/reference-environment.md)** | 参考环境（硬件/软件/路径/最终参数）+ 换机器检查清单 |
 | **[CONTRIBUTING.md](CONTRIBUTING.md)** | 提交一个坑 / 一个脚本要满足什么 |
 
